@@ -1,0 +1,22 @@
+    Table name: bs_transaction_info
+
+    date_value: date,
+    date_change: timestamp default CURRENT_DATE,
+    biniin: varchar(50),
+    currency: varchar(50),
+    amount_dt:numeric,
+    amount_dt_nat: numeric,
+    amount_kt:numeric,
+    amount_kt_nat: numeric,
+    payer_biniin: varchar(50),
+    payer_name: varchar(1000),
+    payer_bank: varchar(50),
+    payer_bank_name:varchar(200),
+    recipient_biniin: varchar(50),
+    recipient_name: varchar(1000),
+    recipient_bank: varchar(50),
+    recipient_bank_name:varchar(200),
+    knp: varchar(5),
+    knp_name:varchar(500),
+    payment_purpose text,
+    sign_internet_div: numeric

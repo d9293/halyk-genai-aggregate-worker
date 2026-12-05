@@ -1,0 +1,167 @@
+<section id="three-year-bank-sankey">
+  <div class="sankey-heading">
+    <h2>Cash flows across three years</h2>
+    <div class="text-small text-muted">Illustrative paths · KZT million · Color follows the bank in 2023</div>
+  </div>
+  <div id="three-year-bank-chart"></div>
+  <div id="three-year-bank-detail" class="text-small tabular-nums" aria-live="polite">Illustrative cash traced: 1,000m KZT</div>
+  <div id="three-year-bank-paths" class="sr-only"></div>
+</section>
+<style>
+  #three-year-bank-sankey { display: grid; gap: calc(var(--font-size-base) * .75); color: var(--foreground); }
+  #three-year-bank-sankey .sankey-heading { display: grid; gap: calc(var(--font-size-base) * .25); padding-inline-end: 90px; }
+  #three-year-bank-sankey svg { display: block; overflow: visible; }
+  #three-year-bank-sankey svg text { fill: var(--foreground); font-family: inherit; pointer-events: none; }
+  #three-year-bank-sankey .sankey-stream { opacity: .42; }
+  #three-year-bank-sankey .sankey-stream.is-muted { opacity: .07; }
+  #three-year-bank-sankey .sankey-stream.is-active { opacity: .8; }
+</style>
+<script>
+(() => {
+  // MODEL BEGIN
+  const banks = ["Bank A", "Bank B", "Bank C", "Bank D", "Bank E"];
+  const years = [2023, 2024, 2025];
+  const paths = [
+    { id: "p1", banks: ["Bank A", "Bank A", "Bank B"], amount: 80 },
+    { id: "p2", banks: ["Bank A", "Bank B", "Bank C"], amount: 120 },
+    { id: "p3", banks: ["Bank A", "Bank C", "Bank D"], amount: 60 },
+    { id: "p4", banks: ["Bank A", "Bank D", "Bank A"], amount: 40 },
+    { id: "p5", banks: ["Bank B", "Bank B", "Bank C"], amount: 100 },
+    { id: "p6", banks: ["Bank B", "Bank C", "Bank A"], amount: 70 },
+    { id: "p7", banks: ["Bank B", "Bank E", "Bank E"], amount: 30 },
+    { id: "p8", banks: ["Bank C", "Bank C", "Bank C"], amount: 80 },
+    { id: "p9", banks: ["Bank C", "Bank A", "Bank D"], amount: 70 },
+    { id: "p10", banks: ["Bank C", "Bank E", "Bank B"], amount: 50 },
+    { id: "p11", banks: ["Bank D", "Bank D", "Bank E"], amount: 60 },
+    { id: "p12", banks: ["Bank D", "Bank B", "Bank A"], amount: 50 },
+    { id: "p13", banks: ["Bank D", "Bank A", "Bank C"], amount: 40 },
+    { id: "p14", banks: ["Bank E", "Bank E", "Bank A"], amount: 70 },
+    { id: "p15", banks: ["Bank E", "Bank C", "Bank D"], amount: 50 },
+    { id: "p16", banks: ["Bank E", "Bank B", "Bank E"], amount: 30 }
+  ];
+  function buildLayout(width) {
+    const height = 600, top = 76, bottom = 28, gap = 32, nodeWidth = 64;
+    const total = paths.reduce((sum, row) => sum + row.amount, 0);
+    const scale = (height - top - bottom - gap * (banks.length - 1)) / total;
+    const centers = [44, width / 2, width - 44];
+    const stages = years.map((year, stage) => {
+      let y = top;
+      return banks.map(bank => {
+        const amount = paths.filter(row => row.banks[stage] === bank).reduce((sum, row) => sum + row.amount, 0);
+        const node = { bank, stage, year, amount, x: centers[stage] - nodeWidth / 2, y,
+          width: nodeWidth, height: amount * scale, offset: 0 };
+        y += node.height + gap;
+        return node;
+      });
+    });
+    const routePositions = paths.map(route => ({
+      ...route,
+      height: route.amount * scale,
+      positions: route.banks.map((bank, stage) => {
+        const node = stages[stage].find(n => n.bank === bank);
+        const position = { left: node.x, right: node.x + node.width, y: node.y + node.offset };
+        node.offset += route.amount * scale;
+        return position;
+      })
+    }));
+    const ribbons = routePositions.flatMap(route => [0, 1].map(stage => ({
+      routeId: route.id, origin: route.banks[0], banks: route.banks, amount: route.amount, stage,
+      x0: route.positions[stage].right, x1: route.positions[stage + 1].left,
+      y0: route.positions[stage].y, y1: route.positions[stage + 1].y, height: route.height
+    })));
+    return { width, height, total, scale, centers, stages, ribbons };
+  }
+  function ribbonPath(r) {
+    const mid = (r.x0 + r.x1) / 2;
+    return "M" + r.x0 + "," + r.y0 + "C" + mid + "," + r.y0 + " " + mid + "," + r.y1 + " " + r.x1 + "," + r.y1 +
+      "L" + r.x1 + "," + (r.y1 + r.height) + "C" + mid + "," + (r.y1 + r.height) + " " +
+      mid + "," + (r.y0 + r.height) + " " + r.x0 + "," + (r.y0 + r.height) + "Z";
+  }
+  // MODEL END
+  const root = document.getElementById("three-year-bank-sankey");
+  const chart = root.querySelector("#three-year-bank-chart");
+  const detail = root.querySelector("#three-year-bank-detail");
+  const palette = [
+    "var(--viz-series-1, var(--blue))", "var(--viz-series-2, var(--orange))",
+    "var(--viz-series-3, var(--green))", "var(--viz-series-4, var(--purple))",
+    "var(--viz-series-5, var(--red))"
+  ];
+  const number = new Intl.NumberFormat("en");
+  const ns = "http://www.w3.org/2000/svg";
+  let previousWidth = 0;
+  function svgElement(tag, attributes, text) {
+    const element = document.createElementNS(ns, tag);
+    Object.entries(attributes || {}).forEach(([key, value]) => element.setAttribute(key, String(value)));
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+  function describe(route) {
+    return route.banks.map((bank, i) => years[i] + " " + bank).join(" → ") + " · " + number.format(route.amount) + "m KZT";
+  }
+  function draw() {
+    const width = Math.max(280, Math.floor(chart.getBoundingClientRect().width));
+    previousWidth = width;
+    const geometry = buildLayout(width);
+    const svg = svgElement("svg", { width, height: geometry.height, role: "img",
+      "aria-labelledby": "three-year-title three-year-desc" });
+    svg.append(svgElement("title", { id: "three-year-title" }, "Illustrative three-year bank cash-flow Sankey"));
+    svg.append(svgElement("desc", { id: "three-year-desc" }, "Three connected columns for 2023, 2024, and 2025, each containing Banks A through E. Sixteen illustrative conserved cash paths total 1,000 million KZT in each year. Ribbon thickness represents amount, and ribbon color follows the originating bank in 2023. These are synthetic paths, not inferred transaction histories."));
+    geometry.centers.forEach((x, i) => {
+      svg.append(svgElement("text", { x, y: 24, "text-anchor": "middle", "font-weight": 500 }, String(years[i])));
+      svg.append(svgElement("text", { x, y: 46, "text-anchor": "middle", class: "text-small" }, number.format(geometry.total) + "m"));
+    });
+    for (const ribbon of geometry.ribbons) {
+      svg.append(svgElement("path", {
+        d: ribbonPath(ribbon), fill: palette[banks.indexOf(ribbon.origin)],
+        class: "sankey-stream", "data-route": ribbon.routeId,
+        "data-tooltip": describe(ribbon)
+      }));
+    }
+    for (const node of geometry.stages.flat()) {
+      const color = palette[banks.indexOf(node.bank)];
+      svg.append(svgElement("rect", {
+        x: node.x, y: node.y, width: node.width, height: node.height,
+        fill: color, "fill-opacity": .2, "data-bank": node.bank, "data-stage": node.stage,
+        "data-tooltip": node.year + " · " + node.bank + " · " + number.format(node.amount) + "m KZT"
+      }));
+      svg.append(svgElement("text", {
+        x: node.x + node.width / 2, y: node.y + node.height / 2 - 4, "text-anchor": "middle", class: "text-small"
+      }, node.bank));
+      svg.append(svgElement("text", {
+        x: node.x + node.width / 2, y: node.y + node.height / 2 + 12, "text-anchor": "middle", class: "text-small"
+      }, number.format(node.amount) + "m"));
+    }
+    function highlight(routeIds, description) {
+      const selected = routeIds ? new Set(routeIds) : null;
+      svg.querySelectorAll("[data-route]").forEach(element => {
+        const active = selected?.has(element.getAttribute("data-route"));
+        element.classList.toggle("is-active", Boolean(active));
+        element.classList.toggle("is-muted", selected !== null && !active);
+      });
+      detail.textContent = description || "Illustrative cash traced: " + number.format(geometry.total) + "m KZT";
+    }
+    svg.addEventListener("pointerover", event => {
+      const routeElement = event.target.closest("[data-route]");
+      const bankElement = event.target.closest("[data-bank]");
+      if (routeElement) {
+        const route = paths.find(row => row.id === routeElement.getAttribute("data-route"));
+        highlight([route.id], describe(route));
+      } else if (bankElement) {
+        const bank = bankElement.getAttribute("data-bank"), stage = Number(bankElement.getAttribute("data-stage"));
+        const routes = paths.filter(row => row.banks[stage] === bank);
+        highlight(routes.map(row => row.id), years[stage] + " " + bank + " · " +
+          number.format(routes.reduce((sum, row) => sum + row.amount, 0)) + "m KZT");
+      } else {
+        highlight(null);
+      }
+    });
+    svg.addEventListener("pointerleave", () => highlight(null));
+    chart.replaceChildren(svg);
+    root.querySelector("#three-year-bank-paths").textContent = paths.map(describe).join(". ");
+  }
+  new ResizeObserver(() => {
+    if (Math.floor(chart.getBoundingClientRect().width) !== previousWidth) draw();
+  }).observe(chart);
+  draw();
+})();
+</script>

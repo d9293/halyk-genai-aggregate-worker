@@ -1,0 +1,12 @@
+/bin/
+*.test
+*.out
+coverage.*
+.idea/
+.vscode/
+.DS_Store
+# Local overrides that may contain secrets.
+*.local.env
+# SonarQube reports and scanner work dir.
+.sonar/
+.scannerwork/

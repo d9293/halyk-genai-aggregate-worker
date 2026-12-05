@@ -1,0 +1,265 @@
+<section id="client-group-flows">
+  <div class="flow-heading">
+    <h2>Client-group bank flows</h2>
+    <div class="text-small text-muted">Illustrative data · 2023–2025 · KZT million</div>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">Year
+      <select class="form-select" id="flow-year">
+        <option value="2023">2023</option>
+        <option value="2024">2024</option>
+        <option value="2025" selected>2025</option>
+      </select>
+    </label>
+    <label class="form-label">Payments
+      <select class="form-select" id="flow-mode">
+        <option value="both">Incoming and outgoing</option>
+        <option value="incoming">Received by group</option>
+        <option value="outgoing">Sent by group</option>
+      </select>
+    </label>
+  </div>
+  <fieldset class="flow-clients">
+    <legend class="text-small">Selected client group</legend>
+    <div class="viz-row">
+      <label class="form-check"><input class="form-check-input" type="checkbox" value="c1" checked><span class="form-check-label">Client 1</span></label>
+      <label class="form-check"><input class="form-check-input" type="checkbox" value="c2" checked><span class="form-check-label">Client 2</span></label>
+      <label class="form-check"><input class="form-check-input" type="checkbox" value="c3" checked><span class="form-check-label">Client 3</span></label>
+    </div>
+  </fieldset>
+  <div id="flow-totals" class="flow-totals tabular-nums" aria-live="polite"></div>
+  <div class="flow-legend text-small">
+    <span><i class="flow-swatch flow-incoming" aria-hidden="true"></i>External → group</span>
+    <span><i class="flow-swatch flow-outgoing" aria-hidden="true"></i>Group → external</span>
+    <span><i class="flow-swatch flow-internal" aria-hidden="true"></i>Within group</span>
+  </div>
+  <div id="flow-chart" class="flow-chart"></div>
+  <div id="flow-summary" class="text-small" aria-live="polite"></div>
+  <div class="text-small text-muted">Internal transfers counted once · Same width scale across all three years</div>
+  <div id="flow-accessible" class="sr-only"></div>
+</section>
+<style>
+  #client-group-flows { display: grid; gap: calc(var(--font-size-base) * 1); color: var(--foreground); }
+  #client-group-flows .flow-heading { display: grid; gap: calc(var(--font-size-base) * .25); padding-inline-end: 90px; }
+  #client-group-flows .flow-clients { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+  #client-group-flows .flow-clients legend { margin-block-end: calc(var(--font-size-base) * .5); }
+  #client-group-flows .flow-totals, #client-group-flows .flow-legend { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * 1); }
+  #client-group-flows .flow-legend span { display: inline-flex; align-items: center; gap: calc(var(--font-size-base) * .4); }
+  #client-group-flows .flow-swatch { display: inline-block; width: 12px; height: 8px; }
+  #client-group-flows .flow-incoming { background: var(--viz-series-1, var(--blue)); }
+  #client-group-flows .flow-outgoing { background: var(--viz-series-2, var(--orange)); }
+  #client-group-flows .flow-internal { background: var(--viz-series-3, var(--green)); }
+  #client-group-flows .flow-chart { min-width: 0; }
+  #client-group-flows .flow-chart svg { display: block; overflow: visible; }
+  #client-group-flows .flow-chart text { fill: var(--foreground); font-family: inherit; }
+  #client-group-flows .flow-ribbon { opacity: .42; }
+  #client-group-flows .flow-ribbon:hover { opacity: .78; }
+</style>
+<script>
+(() => {
+  // MODEL BEGIN
+  const banks = ["Halyk", "Bank A", "Bank B", "Bank C", "Bank D"];
+  const years = [2023, 2024, 2025];
+  const baseRows = [
+    ["external", "c1", "Bank A", "Halyk", 80, 120, 165],
+    ["external", "c2", "Bank B", "Bank C", 45, 70, 55],
+    ["external", "c3", "Bank C", "Halyk", 50, 60, 95],
+    ["external", "c1", "Bank D", "Bank A", 35, 25, 45],
+    ["c1", "external", "Halyk", "Bank B", 60, 75, 110],
+    ["c2", "external", "Bank C", "Bank D", 40, 55, 60],
+    ["c3", "external", "Halyk", "Bank A", 30, 50, 65],
+    ["c1", "c2", "Halyk", "Bank C", 25, 35, 50],
+    ["c2", "c3", "Bank C", "Halyk", 15, 20, 30],
+    ["c3", "c1", "Halyk", "Bank A", 10, 15, 25],
+    ["c2", "c2", "Bank C", "Bank C", 5, 8, 12],
+    ["external", "external", "Bank D", "Bank B", 100, 150, 200]
+  ];
+  const rows = years.flatMap((year, i) => baseRows.map((r, j) => ({
+    id: String(year) + "-" + j, year, payer: r[0], recipient: r[1],
+    source: r[2], target: r[3], value: r[4 + i]
+  })));
+  function selectRows(clientIds, year, mode) {
+    const selected = new Set(clientIds);
+    return rows.filter(r => {
+      const payerIn = selected.has(r.payer), recipientIn = selected.has(r.recipient);
+      return r.year === year && (mode === "incoming" ? recipientIn :
+        mode === "outgoing" ? payerIn : payerIn || recipientIn);
+    }).map(r => ({
+      ...r, kind: selected.has(r.payer) && selected.has(r.recipient) ? "internal" :
+        selected.has(r.payer) ? "outgoing" : "incoming"
+    }));
+  }
+  function aggregate(selectedRows) {
+    const groups = new Map();
+    for (const row of selectedRows) {
+      const key = row.source + "|" + row.target + "|" + row.kind;
+      const group = groups.get(key) || { key, source: row.source, target: row.target, kind: row.kind, value: 0 };
+      group.value += row.value;
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) =>
+      banks.indexOf(a.source) - banks.indexOf(b.source) ||
+      banks.indexOf(a.target) - banks.indexOf(b.target) || a.kind.localeCompare(b.kind));
+  }
+  function layout(links, width, maxTotal) {
+    const height = 420, top = 50, bottom = 30, gap = 36, nodeWidth = 12;
+    const margin = width < 460 ? 72 : 112;
+    const total = links.reduce((sum, r) => sum + r.value, 0);
+    const scale = maxTotal ? (height - top - bottom - gap * (banks.length - 1)) / maxTotal : 0;
+    const initialY = top + (maxTotal - total) * scale / 2;
+    const nodes = [];
+    const sourceNodes = new Map(), targetNodes = new Map();
+    for (const side of ["source", "target"]) {
+      let y = initialY;
+      for (const bank of banks) {
+        const value = links.filter(r => r[side] === bank).reduce((sum, r) => sum + r.value, 0);
+        const node = { key: side + "|" + bank, bank, side, value, x: side === "source" ? margin : width - margin - nodeWidth,
+          y, h: value * scale, w: nodeWidth, offset: 0 };
+        nodes.push(node);
+        (side === "source" ? sourceNodes : targetNodes).set(bank, node);
+        y += node.h + gap;
+      }
+    }
+    const ribbons = links.map(link => {
+      const source = sourceNodes.get(link.source), target = targetNodes.get(link.target);
+      const h = link.value * scale;
+      const shape = { ...link, x0: source.x + nodeWidth, x1: target.x,
+        y0: source.y + source.offset, y1: target.y + target.offset, h };
+      source.offset += h; target.offset += h;
+      return shape;
+    });
+    return { nodes, ribbons, height, width, total, scale };
+  }
+  function normalizeState(value) {
+    const defaults = { year: 2025, mode: "both", clients: ["c1", "c2", "c3"] };
+    if (!value || value.version !== 1) return defaults;
+    return {
+      year: years.includes(value.year) ? value.year : defaults.year,
+      mode: ["both", "incoming", "outgoing"].includes(value.mode) ? value.mode : defaults.mode,
+      clients: Array.isArray(value.clients) ? [...new Set(value.clients.filter(c => ["c1", "c2", "c3"].includes(c)))] : defaults.clients
+    };
+  }
+  // MODEL END
+  const root = document.getElementById("client-group-flows");
+  const chart = root.querySelector("#flow-chart");
+  const yearSelect = root.querySelector("#flow-year");
+  const modeSelect = root.querySelector("#flow-mode");
+  const clientInputs = [...root.querySelectorAll(".flow-clients input")];
+  const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+  const kindNames = { incoming: "External to group", outgoing: "Group to external", internal: "Within group" };
+  const colors = {
+    incoming: "var(--viz-series-1, var(--blue))",
+    outgoing: "var(--viz-series-2, var(--orange))",
+    internal: "var(--viz-series-3, var(--green))"
+  };
+  let state = normalizeState(window.openai?.widgetState?.modelContent);
+  let currentLayout = null, animation = 0, previousWidth = 0;
+  const svgNS = "http://www.w3.org/2000/svg";
+  function element(tag, attributes, text) {
+    const node = document.createElementNS(svgNS, tag);
+    Object.entries(attributes || {}).forEach(([key, value]) => node.setAttribute(key, String(value)));
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function path(r) {
+    const mid = (r.x0 + r.x1) / 2;
+    return "M" + r.x0 + "," + r.y0 + "C" + mid + "," + r.y0 + " " + mid + "," + r.y1 + " " + r.x1 + "," + r.y1 +
+      "L" + r.x1 + "," + (r.y1 + r.h) + "C" + mid + "," + (r.y1 + r.h) + " " + mid + "," + (r.y0 + r.h) + " " + r.x0 + "," + (r.y0 + r.h) + "Z";
+  }
+  function syncControls() {
+    yearSelect.value = String(state.year); modeSelect.value = state.mode;
+    clientInputs.forEach(input => { input.checked = state.clients.includes(input.value); });
+  }
+  function render(animate) {
+    cancelAnimationFrame(animation);
+    const width = Math.max(280, Math.floor(chart.getBoundingClientRect().width));
+    previousWidth = width;
+    const totals = years.map(year => selectRows(state.clients, year, state.mode).reduce((sum, r) => sum + r.value, 0));
+    const selected = selectRows(state.clients, state.year, state.mode);
+    const links = aggregate(selected);
+    const next = layout(links, width, Math.max(...totals, 0));
+    const totalsNode = root.querySelector("#flow-totals");
+    totalsNode.replaceChildren(...years.map((year, i) => {
+      const node = document.createElement("span");
+      if (year === state.year) node.style.fontWeight = "500";
+      node.textContent = year + ": " + number.format(totals[i]) + "m";
+      return node;
+    }));
+    const internal = selected.filter(r => r.kind === "internal").reduce((sum, r) => sum + r.value, 0);
+    root.querySelector("#flow-summary").textContent = next.total ?
+      state.year + " selected turnover: " + number.format(next.total) + "m KZT · Within group: " + number.format(internal) + "m KZT" :
+      "No flows for this selection.";
+    const svg = element("svg", { width, height: next.height, role: "img", "aria-labelledby": "flow-svg-title flow-svg-desc" });
+    svg.append(element("title", { id: "flow-svg-title" }, "Illustrative bank-to-bank cash flows for " + state.year));
+    svg.append(element("desc", { id: "flow-svg-desc" }, "Payer banks on the left and recipient banks on the right. Ribbon width represents KZT million. Only transactions with a selected client at the requested endpoint are included. Transfers within the group appear once. Same-bank payments remain visible."));
+    svg.append(element("text", { x: width < 460 ? 6 : 16, y: 18, class: "text-small" }, "Payer bank"));
+    svg.append(element("text", { x: width - (width < 460 ? 6 : 16), y: 18, "text-anchor": "end", class: "text-small" }, "Recipient bank"));
+    const accessible = root.querySelector("#flow-accessible");
+    accessible.textContent = links.map(r => r.source + " to " + r.target + ", " + kindNames[r.kind] + ": " + r.value + " million KZT.").join(" ");
+    const oldNodes = new Map((currentLayout?.nodes || []).map(r => [r.key, r]));
+    const oldRibbons = new Map((currentLayout?.ribbons || []).map(r => [r.key, r]));
+    const ribbonElements = next.ribbons.map(r => {
+      const node = element("path", { fill: colors[r.kind], class: "flow-ribbon",
+        "data-tooltip": r.source + " → " + r.target + " · " + kindNames[r.kind] + " · " + number.format(r.value) + "m KZT" });
+      svg.append(node); return { node, to: r, from: oldRibbons.get(r.key) || { ...r, h: 0 } };
+    });
+    const nodeElements = next.total ? next.nodes.map(r => {
+      const rect = element("rect", { fill: "var(--foreground)", "fill-opacity": .65,
+        "data-tooltip": r.bank + " · " + (r.side === "source" ? "Sent" : "Received") + " · " + number.format(r.value) + "m KZT" });
+      const label = element("text", { "text-anchor": r.side === "source" ? "end" : "start", class: "text-small" });
+      const name = element("tspan", {}, r.bank);
+      const value = element("tspan", { dy: 16 }, number.format(r.value) + "m");
+      label.append(name, value); svg.append(rect, label);
+      return { rect, label, name, value, to: r, from: oldNodes.get(r.key) || { ...r, h: 0 } };
+    }) : [];
+    chart.replaceChildren(svg);
+    const duration = animate && currentLayout && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 260 : 0;
+    const started = performance.now();
+    function interpolate(from, to, fields, fraction) {
+      const result = { ...to };
+      fields.forEach(key => { result[key] = from[key] + (to[key] - from[key]) * fraction; });
+      return result;
+    }
+    function frame(now) {
+      const t = duration ? Math.min(1, (now - started) / duration) : 1;
+      const eased = 1 - Math.pow(1 - t, 3);
+      const frameRibbons = ribbonElements.map(item => {
+        const r = interpolate(item.from, item.to, ["x0", "x1", "y0", "y1", "h"], eased);
+        item.node.setAttribute("d", path(r)); return r;
+      });
+      const frameNodes = nodeElements.map(item => {
+        const r = interpolate(item.from, item.to, ["x", "y", "w", "h"], eased);
+        ["x", "y", "width", "height"].forEach((attr, i) => item.rect.setAttribute(attr, [r.x, r.y, r.w, r.h][i]));
+        const x = r.side === "source" ? r.x - 8 : r.x + r.w + 8;
+        item.label.setAttribute("x", x); item.label.setAttribute("y", r.y + r.h / 2 - 3);
+        item.name.setAttribute("x", x); item.value.setAttribute("x", x);
+        return r;
+      });
+      currentLayout = { ...next, nodes: frameNodes, ribbons: frameRibbons };
+      if (t < 1) animation = requestAnimationFrame(frame);
+    }
+    frame(started);
+  }
+  root.addEventListener("change", event => {
+    if (!event.target.matches("select, input")) return;
+    state = { year: Number(yearSelect.value), mode: modeSelect.value,
+      clients: clientInputs.filter(input => input.checked).map(input => input.value) };
+    render(true);
+    window.openai?.setWidgetState?.({
+      modelContent: { version: 1, ...state, data: "illustrative", units: "KZT million" },
+      privateContent: null
+    })?.catch(() => {});
+  });
+  window.addEventListener("openai:set_globals", event => {
+    const stored = event.detail?.globals?.widgetState;
+    if (!stored) return;
+    const restored = normalizeState(stored.modelContent);
+    if (JSON.stringify(restored) === JSON.stringify(state)) return;
+    state = restored; syncControls(); render(true);
+  });
+  new ResizeObserver(() => {
+    if (Math.floor(chart.getBoundingClientRect().width) !== previousWidth) render(false);
+  }).observe(chart);
+  syncControls(); render(false);
+})();
+</script>
