@@ -102,7 +102,7 @@ func (u *UseCase) CatchUp(ctx context.Context) (RunSummary, error) {
 	}
 	recheckFrom := last.AddDays(1 - u.cfg.RecheckDays)
 	summary := RunSummary{From: next, Through: last, ProcessedThrough: state.ProcessedThrough}
-	slog.InfoContext(ctx, "aggregation run started",
+	slog.InfoContext(ctx, "aggregation run started", "startedAt", u.stamp(time.Now()),
 		"from", next, "through", last, "recheckFrom", recheckFrom,
 		"processedThrough", state.ProcessedThrough, "dataVersion", state.DataVersion)
 
@@ -221,19 +221,35 @@ func (u *UseCase) RebuildYear(ctx context.Context, year int) (domain.RebuildResu
 	defer cancel()
 
 	started := time.Now()
+	slog.InfoContext(ctx, "rebuild-year started", "year", year, "startedAt", u.stamp(started))
 	res, err := u.repo.RebuildYear(ctx, RebuildInput{
 		Year:     year,
 		Timeouts: Timeouts{Lock: u.cfg.LockTimeout, Statement: u.cfg.RebuildTimeout},
 	})
 	if err != nil {
-		slog.ErrorContext(ctx, "rebuild-year failed", "year", year, "errorClass", errorClass(err), "error", err)
+		finished := time.Now()
+		slog.ErrorContext(ctx, "rebuild-year failed", "year", year,
+			"startedAt", u.stamp(started), "finishedAt", u.stamp(finished),
+			"duration", finished.Sub(started).Round(time.Millisecond).String(),
+			"errorClass", errorClass(err), "error", err)
 		return domain.RebuildResult{}, err
 	}
+	finished := time.Now()
 	slog.InfoContext(ctx, "rebuild-year done",
-		"year", year, "from", res.From, "through", res.Through,
+		"year", year, "startedAt", u.stamp(started), "finishedAt", u.stamp(finished),
+		"duration", finished.Sub(started).Round(time.Millisecond).String(),
+		"from", res.From, "through", res.Through,
 		"sourceRows", res.Stats.SourceRows, "aggregateRows", res.Stats.AggregateRows,
-		"dataVersion", res.DataVersion, "duration", time.Since(started))
+		"dataVersion", res.DataVersion)
 	return res, nil
+}
+
+// stamp formats t in the business time zone for the logs.
+func (u *UseCase) stamp(t time.Time) string {
+	if u.cfg.Location == nil {
+		return t.Format(time.RFC3339)
+	}
+	return t.In(u.cfg.Location).Format(time.RFC3339)
 }
 
 // backoff is base, 2×base, 4×base, ... plus up to 20% jitter.

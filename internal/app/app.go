@@ -97,9 +97,10 @@ func work(ctx context.Context, cfg config.Config, health *workerHealth) error {
 
 	return loop(ctx, schedule{interval: w.Interval, errorInterval: w.ErrorInterval, poll: w.CommandPollInterval},
 		func(ctx context.Context) error {
+			started := time.Now()
 			summary, err := uc.CatchUp(ctx)
 			if ctx.Err() == nil {
-				logCatchUp(summary, err)
+				logCatchUp(summary, err, a.Location, started, time.Now())
 				health.recordCatchUp(summary, err)
 			}
 			return err
@@ -117,8 +118,13 @@ func work(ctx context.Context, cfg config.Config, health *workerHealth) error {
 	)
 }
 
-func logCatchUp(s aggregation.RunSummary, err error) {
+// logCatchUp writes one line per catch-up with its start and finish time in
+// the business time zone, so a run is easy to find in the pod logs.
+func logCatchUp(s aggregation.RunSummary, err error, loc *time.Location, started, finished time.Time) {
 	attrs := []any{
+		"startedAt", started.In(loc).Format(time.RFC3339),
+		"finishedAt", finished.In(loc).Format(time.RFC3339),
+		"duration", finished.Sub(started).Round(time.Millisecond).String(),
 		"from", s.From, "through", s.Through,
 		"processed", s.Processed, "empty", s.Empty, "refilled", s.Refilled,
 		"alreadyProcessed", s.AlreadyProcessed, "busy", s.Busy,
